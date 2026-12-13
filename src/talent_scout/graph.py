@@ -41,9 +41,7 @@ from talent_scout.schemas import (
     SearchPlan,
 )
 from talent_scout.state import BatchWorkerInput, ScoutState
-from talent_scout.tools.adzuna import AdzunaClient
-from talent_scout.tools.job_search import make_unified_search_jobs_tool
-from talent_scout.tools.serpapi_jobs import SerpApiJobsClient
+from talent_scout.tools.serpapi_jobs import SerpApiJobsClient, make_search_jobs_tool
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +147,6 @@ def build_scout_graph(
     settings: Settings | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
     store: BaseStore | None = None,
-    adzuna_client: AdzunaClient | None = None,
     serpapi_client: SerpApiJobsClient | None = None,
     search_tool: BaseTool | None = None,
     clarity_llm: Any = None,
@@ -167,10 +164,9 @@ def build_scout_graph(
         else MemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=_ALLOWED_CHECKPOINT_MODULES))
     )
     active_store = store if store is not None else InMemoryStore()
-    active_tool = search_tool or make_unified_search_jobs_tool(
+    active_tool = search_tool or make_search_jobs_tool(
+        client=serpapi_client,
         settings=cfg,
-        adzuna_client=adzuna_client,
-        serpapi_client=serpapi_client,
     )
 
     def _get_clarity_runnable():
@@ -216,7 +212,7 @@ def build_scout_graph(
                 parsed_request=ParsedRequest(
                     role=raw_request or "Software Engineer",
                     location="",
-                    country_code=prefs.get("default_country", cfg.adzuna_default_country),
+                    country_code=prefs.get("default_country", cfg.default_country),
                     currency=prefs.get("preferred_currency", ""),
                 ),
                 is_clear=bool(raw_request),
@@ -330,7 +326,7 @@ def build_scout_graph(
     def plan_search_node(state: ScoutState) -> dict[str, Any]:
         parsed = state.get("parsed_request") or ParsedRequest(
             role=state.get("raw_request") or "Software Engineer",
-            country_code=cfg.adzuna_default_country,
+            country_code=cfg.default_country,
         )
         qa_turns = state.get("clarification_qa") or []
         qa_summary = "\n".join(f"Q: {t.question} -> A: {t.answer}" for t in qa_turns) or "None"
@@ -355,7 +351,7 @@ def build_scout_graph(
             plan = SearchPlan(
                 title_variants=[parsed.role],
                 location="" if parsed.work_mode == "remote" else parsed.location,
-                country_code=AdzunaClient.normalize_country(parsed.country_code or cfg.adzuna_default_country),
+                country_code=SerpApiJobsClient.normalize_country(parsed.country_code or cfg.default_country),
                 max_days_old=30,
                 target_postings=cfg.target_postings,
                 rationale="Fallback deterministic search plan from parsed request.",
@@ -363,7 +359,7 @@ def build_scout_graph(
 
         plan = plan.model_copy(
             update={
-                "country_code": AdzunaClient.normalize_country(plan.country_code),
+                "country_code": SerpApiJobsClient.normalize_country(plan.country_code),
                 "target_postings": min(plan.target_postings, cfg.max_postings_cap),
             }
         )
@@ -396,7 +392,7 @@ def build_scout_graph(
             if "location" in resume_payload:
                 edits["location"] = str(resume_payload["location"]).strip()
             if resume_payload.get("country_code"):
-                edits["country_code"] = AdzunaClient.normalize_country(str(resume_payload["country_code"]))
+                edits["country_code"] = SerpApiJobsClient.normalize_country(str(resume_payload["country_code"]))
             if "max_days_old" in resume_payload:
                 try:
                     edits["max_days_old"] = max(1, min(180, int(resume_payload["max_days_old"])))
@@ -418,7 +414,7 @@ def build_scout_graph(
     def fetch_postings_node(state: ScoutState) -> dict[str, Any]:
         plan = state.get("search_plan") or SearchPlan(
             title_variants=[state.get("raw_request") or "Software Engineer"],
-            country_code=cfg.adzuna_default_country,
+            country_code=cfg.default_country,
             target_postings=cfg.target_postings,
         )
         existing_raw = list(state.get("raw_postings") or [])
@@ -556,7 +552,7 @@ def build_scout_graph(
         retries = int(state.get("retry_count") or 0) + 1
         plan = state.get("search_plan") or SearchPlan(
             title_variants=[state.get("raw_request") or "Engineer"],
-            country_code=cfg.adzuna_default_country,
+            country_code=cfg.default_country,
         )
         parsed = state.get("parsed_request") or ParsedRequest(role=plan.title_variants[0])
         history = list(state.get("broaden_history") or [])
@@ -642,7 +638,7 @@ def build_scout_graph(
     def aggregate_metrics_node(state: ScoutState) -> dict[str, Any]:
         parsed = state.get("parsed_request") or ParsedRequest(
             role=state.get("raw_request") or "Unknown Role",
-            country_code=cfg.adzuna_default_country,
+            country_code=cfg.default_country,
         )
         prefs = state.get("user_preferences") or {}
         metrics = compute_market_metrics(

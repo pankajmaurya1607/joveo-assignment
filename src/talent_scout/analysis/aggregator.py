@@ -20,7 +20,7 @@ from talent_scout.schemas import (
     RecencyBreakdown,
     SkillCount,
 )
-from talent_scout.tools.adzuna import COUNTRY_DEFAULT_CURRENCY
+from talent_scout.tools.serpapi_jobs import COUNTRY_DEFAULT_CURRENCY
 
 # Deterministic canonicalization table to merge spelling/alias variants cleanly.
 _SKILL_ALIASES: dict[str, str] = {
@@ -383,7 +383,7 @@ def compute_market_metrics(
 
     if predicted_excluded > 0:
         _add_assumption(
-            f"Excluded {predicted_excluded} posting(s) with Adzuna ML-predicted salaries from employer-disclosed pay statistics."
+            f"Excluded {predicted_excluded} posting(s) with ML-predicted salaries from employer-disclosed pay statistics."
         )
 
     disclosed_count = len(annual_midpoints)

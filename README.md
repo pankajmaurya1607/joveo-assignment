@@ -15,7 +15,7 @@ flowchart TD
     intake -->|clear| plan[plan_search: title variants, location, days, target]
     clarify --> plan
     plan -->|require_plan_approval=true| review[review_plan: interrupt approve/edit plan]
-    plan -->|default| fetch[fetch_postings: bound Adzuna tool + dedupe]
+    plan -->|default| fetch[fetch_postings: bound SerpApi Google Jobs tool + dedupe]
     review --> fetch
     fetch -->|too few & retries < 2| broaden[broaden_search: widen titles/geo/days]
     broaden --> fetch
@@ -30,10 +30,10 @@ flowchart TD
 - **Explicit HITL Pauses:**
   - **Step 2 Clarification:** Uses `interrupt()` + `Command(resume=...)` on the same `thread_id` via `MemorySaver` when a hiring request is ambiguous (e.g., `"Engineer, Texas"`), and skips directly to search planning when clear (e.g., `"Data Analyst, Bangalore"`).
   - **Optional Step 3 Plan Review:** Enabled via `--review-plan` or the Web UI checkbox (`require_plan_approval=True`), allowing a user to approve or edit title variants, location, lookback window, and target posting count before hitting the live jobs API.
-- **Bound `@tool` + Multi-Provider Jobs Backend:** [`make_unified_search_jobs_tool`](src/talent_scout/tools/job_search.py) exposes the jobs search API as a LangChain `@tool(response_format="content_and_artifact")` bound via `bind_tools`. It supports **SerpApi Google Jobs** (`250` free searches/month, instant key, full job descriptions — [`serpapi_jobs.py`](src/talent_scout/tools/serpapi_jobs.py)) and **Adzuna** ([`adzuna.py`](src/talent_scout/tools/adzuna.py)), with automatic fallback to SerpApi if Adzuna hits `429` rate/quota limits. The LLM sees lightweight JSON summaries while full postings flow via tool artifacts.
+- **Bound `@tool` + Resilient Google Jobs Client:** [`make_search_jobs_tool`](src/talent_scout/tools/serpapi_jobs.py) exposes **SerpApi Google Jobs** (`engine=google_jobs`) as a LangChain `@tool(response_format="content_and_artifact")` bound via `bind_tools`. The LLM sees lightweight JSON search summaries while full un-truncated job postings flow cleanly via tool artifacts, backed by `next_page_token` pagination and exponential-backoff retries on HTTP `429`/5xx/timeouts.
 - **Confidence Thresholds:**
   - **Volume & Skills:** `High` (≥ 25 relevant postings), `Medium` (10–24), `Low` (< 10).
-  - **Compensation:** `High` (≥ 12 employer-disclosed salaries and ≥ 25% disclosure rate), `Medium` (5–11 disclosed, or ≥ 12 with < 25% disclosure), `Low` (< 5 disclosed). Adzuna ML-predicted salaries (`salary_is_predicted=1`) are excluded from employer-disclosed compensation statistics.
+  - **Compensation:** `High` (≥ 12 employer-disclosed salaries and ≥ 25% disclosure rate), `Medium` (5–11 disclosed, or ≥ 12 with < 25% disclosure), `Low` (< 5 disclosed).
 - **Good-to-Have & Stretch Features Included:**
   - Minimal FastAPI single-page Web UI handling both HITL pauses ([`src/talent_scout/web.py`](src/talent_scout/web.py))
   - Optional second HITL pause (`review_plan`)
@@ -48,9 +48,7 @@ flowchart TD
 ### 1. Prerequisites
 - Python `3.11+`
 - An LLM API key (**Gemini**, **OpenAI**, or **Anthropic**)
-- A Jobs API key (choose either):
-  - **SerpApi (Recommended — instant activation, 250 free searches/mo):** `SERPAPI_API_KEY` from <https://serpapi.com/> (`engine=google_jobs`)
-  - **Adzuna:** `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` from <https://developer.adzuna.com/>
+- A **SerpApi** key (`SERPAPI_API_KEY` from <https://serpapi.com/> — free tier: 250 searches/month, instant activation)
 
 ### 2. Install & Configure
 ```bash
@@ -59,7 +57,7 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 
 cp .env.example .env
-# Edit .env and add your LLM key + SERPAPI_API_KEY (or ADZUNA_APP_ID / ADZUNA_APP_KEY)
+# Edit .env and add your LLM key + SERPAPI_API_KEY
 ```
 
 ---
@@ -102,9 +100,7 @@ ruff check src tests
 │   │   ├── aggregator.py    # Dedupe, skill canonicalization, salary/FX normalization, P25/median/P75
 │   │   └── extractor.py     # LLM batch extraction + deterministic fallback
 │   ├── tools/
-│   │   ├── adzuna.py        # Retrying Adzuna v1 client + @tool
-│   │   ├── serpapi_jobs.py  # SerpApi Google Jobs client + salary/recency parsers
-│   │   └── job_search.py    # Unified @tool supporting SerpApi, Adzuna & fallback
+│   │   └── serpapi_jobs.py  # SerpApi Google Jobs client, @tool & salary/recency parsers
 │   ├── cli.py               # Rich interactive CLI handling interrupt/resume
 │   ├── config.py            # Pydantic Settings loaded from .env
 │   ├── graph.py             # LangGraph StateGraph, conditional edges, Send, Store, MemorySaver
@@ -124,7 +120,10 @@ ruff check src tests
 ---
 
 ## Known Limitations
-1. **Provider Trade-offs (SerpApi vs Adzuna):** Adzuna returns ~500-character description snippets (and new accounts start on a 25-call pending-activation tier), while SerpApi Google Jobs returns full descriptions but paginates ~10 postings per search call (250 free calls/month).
+1. **Pagination & Monthly Quota:** SerpApi Google Jobs returns ~10 postings per search call (250 free searches/month), so each tool invocation caps pagination at up to 3 pages (`<= 30` postings).
 2. **In-Memory Persistence:** By default, `MemorySaver` and `InMemoryStore` reset on server restart; swapping in `SqliteSaver`/`PostgresSaver` and `PostgresStore` is straightforward for production persistence.
 3. **Static Reference FX Rates:** Multi-currency normalization uses a documented static FX lookup table rather than live daily FX feeds.
-4. **Quota & Regional Coverage:** Publisher coverage and salary disclosure rates vary significantly by country and role.
+4. **Regional Disclosure Variance:** Pay disclosure rates vary significantly across countries and role types on Google Jobs.
+
+## Cloud Deployment
+This repository includes both a [`Dockerfile`](Dockerfile) and a [`render.yaml`](render.yaml) blueprint configured for single-instance deployment (`MemorySaver` requires stateful single-worker memory or a shared Postgres checkpointer). Set `GEMINI_API_KEY` (or your chosen LLM key) and `SERPAPI_API_KEY` in your host's environment variables.

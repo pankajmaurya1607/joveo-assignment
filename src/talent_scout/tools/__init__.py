@@ -1,20 +1,19 @@
-"""Job search tools package."""
+"""Job search tools package (SerpApi Google Jobs)."""
 
-from talent_scout.tools.adzuna import (
-    AdzunaAPIError,
-    AdzunaClient,
+from talent_scout.tools.serpapi_jobs import (
+    COUNTRY_DEFAULT_CURRENCY,
+    SUPPORTED_COUNTRIES,
+    SerpApiError,
+    SerpApiJobsClient,
     make_search_jobs_tool,
-    search_adzuna_jobs,
+    search_google_jobs,
 )
-from talent_scout.tools.job_search import make_unified_search_jobs_tool
-from talent_scout.tools.serpapi_jobs import SerpApiError, SerpApiJobsClient
 
 __all__ = [
-    "AdzunaAPIError",
-    "AdzunaClient",
+    "COUNTRY_DEFAULT_CURRENCY",
+    "SUPPORTED_COUNTRIES",
     "SerpApiError",
     "SerpApiJobsClient",
     "make_search_jobs_tool",
-    "make_unified_search_jobs_tool",
-    "search_adzuna_jobs",
+    "search_google_jobs",
 ]

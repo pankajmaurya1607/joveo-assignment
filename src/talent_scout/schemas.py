@@ -22,7 +22,7 @@ class ParsedRequest(BaseModel):
     )
     country_code: str = Field(
         default="us",
-        description="ISO 3166-1 alpha-2 lowercase country code supported by Adzuna (e.g., us, in, gb, ca, au).",
+        description="ISO 3166-1 alpha-2 lowercase country code (e.g., us, in, gb, ca, au).",
     )
     seniority: str = Field(
         default="unspecified",
@@ -92,11 +92,11 @@ class SearchPlan(BaseModel):
     )
     location: str = Field(
         default="",
-        description="Target location string for Adzuna 'where' parameter (empty for country-wide).",
+        description="Target location string for Google Jobs search (empty for country-wide).",
     )
     country_code: str = Field(
         default="us",
-        description="2-letter lowercase Adzuna country code (e.g., us, in, gb, ca, au, de, fr, sg).",
+        description="2-letter lowercase ISO country code (e.g., us, in, gb, ca, au, de, fr, sg).",
     )
     max_days_old: int = Field(
         default=30,
@@ -134,7 +134,7 @@ class JobPosting(BaseModel):
     contract_type: str = ""
     contract_time: str = ""
     redirect_url: str = ""
-    source: str = "adzuna"
+    source: str = "serpapi_google_jobs"
     search_query_used: str = ""
 
 

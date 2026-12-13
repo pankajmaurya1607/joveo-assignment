@@ -44,28 +44,13 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(default="", description="OpenAI API key.")
     anthropic_api_key: str = Field(default="", description="Anthropic API key.")
 
-    # Jobs Data API (serpapi | adzuna | auto)
-    jobs_provider: Literal["auto", "serpapi", "adzuna"] = Field(
-        default="auto",
-        description="Jobs API backend ('auto' prefers SerpApi if SERPAPI_API_KEY is set, else Adzuna).",
-    )
+    # Jobs Data API (SerpApi Google Jobs)
     serpapi_api_key: str = Field(default="", description="SerpApi key for engine=google_jobs.")
-    adzuna_app_id: str = Field(default="", description="Adzuna application ID.")
-    adzuna_app_key: str = Field(default="", description="Adzuna application key.")
-    adzuna_default_country: str = Field(
+    default_country: str = Field(
         default="us",
         description="Default 2-letter country code when location leaves country implicit.",
     )
-    adzuna_timeout_seconds: float = Field(default=30.0, description="HTTP timeout per jobs API request.")
-
-    @property
-    def active_jobs_provider(self) -> Literal["serpapi", "adzuna"]:
-        """Resolve which jobs API backend to use based on configuration and available keys."""
-        if self.jobs_provider in ("serpapi", "adzuna"):
-            return self.jobs_provider
-        if self.serpapi_api_key.strip():
-            return "serpapi"
-        return "adzuna"
+    request_timeout_seconds: float = Field(default=30.0, description="HTTP timeout per SerpApi request.")
 
     # Agent tuning
     min_relevant_postings: int = Field(

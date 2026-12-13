@@ -26,7 +26,7 @@ from talent_scout.schemas import (
     RunNotes,
     SearchPlan,
 )
-from talent_scout.tools.adzuna import AdzunaClient
+from talent_scout.tools.serpapi_jobs import SerpApiJobsClient
 from talent_scout.web import create_app
 
 
@@ -39,7 +39,7 @@ class _FakeRunnable:
 
 
 class _FakeToolChatModel:
-    """Simulates a tool-bound LLM emitting search_adzuna_jobs tool calls."""
+    """Simulates a tool-bound LLM emitting search_google_jobs tool calls."""
 
     def __init__(self, calls_per_fetch: list[dict[str, Any]] | None = None) -> None:
         self._calls = calls_per_fetch or [
@@ -53,43 +53,41 @@ class _FakeToolChatModel:
         # On turn 0 (only System + Human), emit tool calls; on subsequent turns stop.
         if len(messages) == 2:
             tool_calls = [
-                {"name": "search_adzuna_jobs", "args": args, "id": f"tc_{i}", "type": "tool_call"}
+                {"name": "search_google_jobs", "args": args, "id": f"tc_{i}", "type": "tool_call"}
                 for i, args in enumerate(self._calls)
             ]
             return AIMessage(content="", tool_calls=tool_calls)
         return AIMessage(content="Finished gathering job postings.")
 
 
-def _make_mock_adzuna(count_per_call: int = 12, force_sparse_until_attempt: int = 0) -> AdzunaClient:
+def _make_mock_serpapi(count_per_call: int = 12) -> SerpApiJobsClient:
     state = {"calls": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         state["calls"] += 1
-        n = count_per_call
-        if state["calls"] <= force_sparse_until_attempt:
-            n = 2
-        page = int(request.url.path.rsplit("/", 1)[-1])
         results = []
-        for idx in range(n):
-            uid = f"job-{state['calls']}-p{page}-{idx}"
+        for idx in range(count_per_call):
+            uid = f"job-{state['calls']}-{idx}"
+            sal_min = 900000 + (idx * 10000)
+            sal_max = 1200000 + (idx * 10000)
             results.append(
                 {
-                    "id": uid,
+                    "job_id": uid,
                     "title": f"Data Analyst #{idx + 1}" if idx % 2 else "Senior Data Analyst",
-                    "company": {"display_name": f"Employer {state['calls']}-{idx}"},
-                    "location": {"display_name": "Bengaluru"},
-                    "created": "2026-12-10T00:00:00Z",
+                    "company_name": f"Employer {state['calls']}-{idx}",
+                    "location": "Bengaluru",
                     "description": "Looking for SQL, Python, and PostgreSQL experience.",
-                    "salary_min": 900000 + (idx * 10000),
-                    "salary_max": 1200000 + (idx * 10000),
-                    "salary_is_predicted": "0",
-                    "redirect_url": f"https://adzuna.in/land/ad/{uid}",
+                    "detected_extensions": {
+                        "posted_at": "3 days ago",
+                        "salary": f"₹{sal_min:,} - ₹{sal_max:,} a year",
+                    },
+                    "share_link": f"https://www.google.com/search?ibp=htl;jobs&htidocid={uid}",
                 }
             )
-        return httpx.Response(200, json={"count": n, "results": results})
+        return httpx.Response(200, json={"jobs_results": results})
 
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
-    return AdzunaClient(app_id="test", app_key="test", http_client=http_client, backoff_base_seconds=0.0)
+    return SerpApiJobsClient(api_key="serp_test", http_client=http_client, backoff_base_seconds=0.0)
 
 
 def _fake_batch_llm(messages: Any) -> BatchExtractionResult:
@@ -155,10 +153,10 @@ def _fake_brief_llm(messages: Any) -> MarketBrief:
 
 
 def test_clear_request_skips_pause_and_completes() -> None:
-    settings = Settings(min_relevant_postings=5, batch_size=10, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(_env_file=None, min_relevant_postings=5, batch_size=10, serpapi_api_key="x")
     graph = build_scout_graph(
         settings=settings,
-        adzuna_client=_make_mock_adzuna(count_per_call=12),
+        serpapi_client=_make_mock_serpapi(count_per_call=12),
         clarity_llm=_FakeRunnable(
             lambda _: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in"),
@@ -187,13 +185,13 @@ def test_clear_request_skips_pause_and_completes() -> None:
 def test_ambiguous_request_pauses_resumes_and_remembers_currency_in_store() -> None:
     store = InMemoryStore()
     checkpointer = MemorySaver()
-    settings = Settings(min_relevant_postings=5, batch_size=10, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(_env_file=None, min_relevant_postings=5, batch_size=10, serpapi_api_key="x")
 
     graph = build_scout_graph(
         settings=settings,
         checkpointer=checkpointer,
         store=store,
-        adzuna_client=_make_mock_adzuna(count_per_call=10),
+        serpapi_client=_make_mock_serpapi(count_per_call=10),
         clarity_llm=_FakeRunnable(
             lambda m: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Engineer", location="Texas", country_code="us"),
@@ -248,13 +246,12 @@ def test_broaden_retry_loop_caps_at_two_retries_and_continues() -> None:
         _env_file=None,
         min_relevant_postings=15,
         max_search_retries=2,
-        adzuna_app_id="x",
-        adzuna_app_key="y",
+        serpapi_api_key="x",
     )
     # Return only 2 postings per fetch call -> triggers retry 1 and retry 2 -> stops at 2 retries (total <= 6)
     graph = build_scout_graph(
         settings=settings,
-        adzuna_client=_make_mock_adzuna(count_per_call=2),
+        serpapi_client=_make_mock_serpapi(count_per_call=2),
         clarity_llm=_FakeRunnable(
             lambda _: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Rust Kernel Developer", location="Smalltown", country_code="us"),
@@ -286,7 +283,7 @@ def test_large_postings_over_200_fans_out_via_send_batches() -> None:
         batch_calls["count"] += 1
         return _fake_batch_llm(messages)
 
-    settings = Settings(min_relevant_postings=10, batch_size=50, target_postings=230, max_postings_cap=250, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(_env_file=None, min_relevant_postings=10, batch_size=50, target_postings=230, max_postings_cap=250, serpapi_api_key="x")
     # 5 tool calls × 46 postings = 230 postings (> 200) -> 5 parallel Send batches of <=50!
     calls = [
         {"query": "Software Engineer", "location": "", "country": "us", "page": p, "results_per_page": 46}
@@ -294,7 +291,7 @@ def test_large_postings_over_200_fans_out_via_send_batches() -> None:
     ]
     graph = build_scout_graph(
         settings=settings,
-        adzuna_client=_make_mock_adzuna(count_per_call=46),
+        serpapi_client=_make_mock_serpapi(count_per_call=46),
         clarity_llm=_FakeRunnable(
             lambda _: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Software Engineer", location="United States", country_code="us"),
@@ -319,11 +316,11 @@ def test_large_postings_over_200_fans_out_via_send_batches() -> None:
 
 def test_optional_plan_review_pause_and_web_ui_flow() -> None:
     store = InMemoryStore()
-    settings = Settings(min_relevant_postings=5, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(_env_file=None, min_relevant_postings=5, serpapi_api_key="x")
     graph = build_scout_graph(
         settings=settings,
         store=store,
-        adzuna_client=_make_mock_adzuna(count_per_call=10),
+        serpapi_client=_make_mock_serpapi(count_per_call=10),
         clarity_llm=_FakeRunnable(
             lambda _: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in"),
@@ -363,10 +360,10 @@ def test_optional_plan_review_pause_and_web_ui_flow() -> None:
 
 
 def test_vague_clarification_answer_resolves_gracefully_without_looping() -> None:
-    settings = Settings(min_relevant_postings=5, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(_env_file=None, min_relevant_postings=5, serpapi_api_key="x")
     graph = build_scout_graph(
         settings=settings,
-        adzuna_client=_make_mock_adzuna(count_per_call=10),
+        serpapi_client=_make_mock_serpapi(count_per_call=10),
         clarity_llm=_FakeRunnable(
             lambda _: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Engineer", location="Texas", country_code="us"),
@@ -411,10 +408,10 @@ def test_parallel_send_batches_emitting_warnings_do_not_conflict() -> None:
             extractions=[PostingExtraction(posting_id=pid, is_relevant=True, skills=["SQL"]) for pid in ids[:-1]]
         )
 
-    settings = Settings(_env_file=None, min_relevant_postings=5, batch_size=5, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(_env_file=None, min_relevant_postings=5, batch_size=5, serpapi_api_key="x")
     graph = build_scout_graph(
         settings=settings,
-        adzuna_client=_make_mock_adzuna(count_per_call=12),
+        serpapi_client=_make_mock_serpapi(count_per_call=12),
         clarity_llm=_FakeRunnable(
             lambda _: ClarityAssessment(
                 parsed_request=ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in"),

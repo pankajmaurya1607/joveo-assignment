@@ -1,8 +1,9 @@
-"""SerpApi Google Jobs client with pagination, relative date parsing, and salary parsing."""
+"""SerpApi Google Jobs client and LangChain @tool wrapper."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import time
@@ -10,12 +11,38 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+from langchain_core.tools import BaseTool, tool
 
 from talent_scout.config import Settings, get_settings
 from talent_scout.schemas import JobPosting, SalaryPeriod
-from talent_scout.tools.adzuna import COUNTRY_DEFAULT_CURRENCY
 
 logger = logging.getLogger(__name__)
+
+SUPPORTED_COUNTRIES: frozenset[str] = frozenset(
+    {"at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "gb", "in", "it", "mx", "nl", "nz", "pl", "sg", "us", "za"}
+)
+
+COUNTRY_DEFAULT_CURRENCY: dict[str, str] = {
+    "at": "EUR",
+    "au": "AUD",
+    "be": "EUR",
+    "br": "BRL",
+    "ca": "CAD",
+    "ch": "CHF",
+    "de": "EUR",
+    "es": "EUR",
+    "fr": "EUR",
+    "gb": "GBP",
+    "in": "INR",
+    "it": "EUR",
+    "mx": "MXN",
+    "nl": "EUR",
+    "nz": "NZD",
+    "pl": "PLN",
+    "sg": "SGD",
+    "us": "USD",
+    "za": "ZAR",
+}
 
 _CURRENCY_SYMBOL_MAP: dict[str, str] = {
     "$": "USD",
@@ -144,7 +171,7 @@ class SerpApiJobsClient:
     ) -> None:
         cfg = settings or get_settings()
         self.api_key = api_key if api_key is not None else cfg.serpapi_api_key
-        self.timeout_seconds = timeout_seconds if timeout_seconds is not None else cfg.adzuna_timeout_seconds
+        self.timeout_seconds = timeout_seconds if timeout_seconds is not None else cfg.request_timeout_seconds
         self.max_retries = max_retries
         self.backoff_base_seconds = backoff_base_seconds
         self._external_client = http_client
@@ -157,10 +184,14 @@ class SerpApiJobsClient:
             )
 
     @staticmethod
-    def _normalize_country(country: str) -> str:
+    def normalize_country(country: str) -> str:
+        """Normalize common aliases (e.g., 'uk' -> 'gb', 'india' -> 'in') to 2-letter ISO codes."""
         code = (country or "us").strip().lower()
         aliases = {"uk": "gb", "usa": "us", "india": "in", "united states": "us", "united kingdom": "gb"}
-        return aliases.get(code, code if len(code) == 2 else "us")
+        code = aliases.get(code, code)
+        if code not in SUPPORTED_COUNTRIES and len(code) != 2:
+            return "us"
+        return code
 
     @staticmethod
     def _parse_job(raw: dict[str, Any], country: str, query_label: str) -> JobPosting:
@@ -187,7 +218,6 @@ class SerpApiJobsClient:
 
         raw_id = str(raw.get("job_id") or "").strip()
         if raw_id:
-            # SerpApi job_ids are long base64 strings; hash deterministically to a compact stable ID.
             posting_id = f"serp_{hashlib.sha1(raw_id.encode()).hexdigest()[:16]}"
         else:
             digest = hashlib.sha1(f"{title}|{company}|{location}|{redirect_url}".encode()).hexdigest()[:16]
@@ -270,12 +300,12 @@ class SerpApiJobsClient:
         location: str = "",
         country: str = "us",
         max_days_old: int = 30,
-        results_per_page: int = 20,
+        results_per_page: int = 30,
         page: int = 1,
     ) -> tuple[int, list[JobPosting]]:
-        """Search Google Jobs via SerpApi, following up to 3 pages via next_page_token when needed."""
+        """Search Google Jobs via SerpApi, following up to 3 pages via next_page_token."""
         self._validate_credentials()
-        norm_country = self._normalize_country(country)
+        norm_country = self.normalize_country(country)
         loc_clean = (location or "").strip()
 
         base_params: dict[str, Any] = {
@@ -292,14 +322,10 @@ class SerpApiJobsClient:
             first_data = self._fetch_one_request(base_params)
         except SerpApiError as exc:
             err_lower = str(exc).lower()
-            # Google Jobs returns this message as a 200 JSON error when 0 postings match.
             if "hasn't returned any results" in err_lower or "no results" in err_lower:
                 return 0, []
-            # If SerpApi rejects an unrecognized location string, retry cleanly with location embedded in q.
             if exc.status_code == 400 and loc_clean and "location" in err_lower:
-                fallback_params = {
-                    k: v for k, v in base_params.items() if k != "location"
-                }
+                fallback_params = {k: v for k, v in base_params.items() if k != "location"}
                 fallback_params["q"] = f"{query.strip()} in {loc_clean}"
                 try:
                     first_data = self._fetch_one_request(fallback_params)
@@ -336,3 +362,71 @@ class SerpApiJobsClient:
         query_label = f"{query.strip()} | {loc_clean or norm_country} (serpapi p{page})"
         postings = [self._parse_job(item, norm_country, query_label) for item in all_raw[:results_per_page]]
         return len(all_raw), postings
+
+
+def make_search_jobs_tool(client: SerpApiJobsClient | None = None, settings: Settings | None = None) -> BaseTool:
+    """Create a LangChain @tool bound to SerpApiJobsClient."""
+    serp = client or SerpApiJobsClient(settings=settings)
+
+    @tool("search_google_jobs", response_format="content_and_artifact")
+    def search_google_jobs(
+        query: str,
+        location: str = "",
+        country: str = "us",
+        max_days_old: int = 30,
+        results_per_page: int = 30,
+        page: int = 1,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Search real open job postings via SerpApi Google Jobs (engine=google_jobs).
+
+        Args:
+            query: Job title or role keywords (e.g., "Data Analyst", "Backend Software Engineer").
+            location: City, state, or region (e.g., "Bangalore", "Austin, TX", or "" for country-wide).
+            country: 2-letter country code ("us", "in", "gb", "ca", "au", "de", "sg", etc.).
+            max_days_old: Lookback window in days (e.g., 30, 60, 90).
+            results_per_page: Target number of postings to retrieve (1 to 30 per call via pagination).
+            page: 1-based page hint.
+
+        Returns:
+            Compact JSON summary for the model and full serialized postings in the tool artifact.
+        """
+        try:
+            total_available, postings = serp.search(
+                query=query,
+                location=location,
+                country=country,
+                max_days_old=max_days_old,
+                results_per_page=results_per_page,
+                page=page,
+            )
+            summary = {
+                "ok": True,
+                "provider": "serpapi_google_jobs",
+                "query": query,
+                "location": location,
+                "country": serp.normalize_country(country),
+                "page": page,
+                "max_days_old": max_days_old,
+                "total_available_matching": total_available,
+                "returned_count": len(postings),
+                "sample_titles": [p.title for p in postings[:5]],
+                "sample_locations": list(dict.fromkeys(p.location for p in postings[:8] if p.location))[:5],
+            }
+            artifacts = [p.model_dump() for p in postings]
+            return json.dumps(summary), artifacts
+        except SerpApiError as exc:
+            logger.warning("SerpApi jobs tool error for query=%r: %s", query, exc)
+            error_summary = {
+                "ok": False,
+                "provider": "serpapi_google_jobs",
+                "error": str(exc),
+                "status_code": exc.status_code,
+                "retryable": exc.retryable,
+                "returned_count": 0,
+            }
+            return json.dumps(error_summary), []
+
+    return search_google_jobs
+
+
+search_google_jobs = make_search_jobs_tool()

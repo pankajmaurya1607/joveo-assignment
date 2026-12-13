@@ -1,4 +1,4 @@
-"""Tests for SerpApi Google Jobs client, salary/recency parsing, pagination, and unified @tool fallback."""
+"""Tests for SerpApi Google Jobs client, retries, error handling, salary/recency parsing, and @tool wrapper."""
 
 from __future__ import annotations
 
@@ -7,11 +7,9 @@ from datetime import UTC, datetime
 
 import httpx
 
-from talent_scout.config import Settings
-from talent_scout.tools.adzuna import AdzunaClient
-from talent_scout.tools.job_search import make_unified_search_jobs_tool
 from talent_scout.tools.serpapi_jobs import (
     SerpApiJobsClient,
+    make_search_jobs_tool,
     parse_posted_at,
     parse_salary_text,
 )
@@ -56,7 +54,7 @@ def test_serpapi_pagination_and_location_fallback() -> None:
                             "location": "Bengaluru, Karnataka",
                             "description": "SQL, Python, Power BI",
                             "detected_extensions": {"posted_at": "2 days ago", "salary": "₹10L - ₹15L a year"},
-                            "share_link": "https://google.com/jobs/1",
+                            "share_link": "https://www.google.com/search?ibp=htl;jobs&htidocid=s1",
                         }
                     ],
                     "serpapi_pagination": {"next_page_token": "tok_p2"},
@@ -91,54 +89,47 @@ def test_serpapi_pagination_and_location_fallback() -> None:
     assert any("Bangalore" in c.get("q", "") for c in calls)
 
 
-def test_unified_tool_falls_back_from_adzuna_429_to_serpapi() -> None:
-    def adzuna_handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(429, headers={"Retry-After": "0"})
+def test_serpapi_retries_on_429_and_succeeds() -> None:
+    attempts = {"n": 0}
 
-    def serp_handler(_: httpx.Request) -> httpx.Response:
+    def handler(_: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            return httpx.Response(429)
         return httpx.Response(
             200,
-            json={
-                "jobs_results": [
-                    {
-                        "job_id": "fb1",
-                        "title": "Data Analyst",
-                        "company_name": "Razorpay",
-                        "location": "Bengaluru",
-                        "description": "SQL and Python",
-                        "detected_extensions": {"posted_at": "1 day ago"},
-                    }
-                ]
-            },
+            json={"jobs_results": [{"job_id": "ok99", "title": "Engineer", "company_name": "Acme"}]},
         )
 
-    adzuna = AdzunaClient(
-        app_id="a",
-        app_key="b",
-        http_client=httpx.Client(transport=httpx.MockTransport(adzuna_handler)),
-        max_retries=0,
-        backoff_base_seconds=0.0,
-    )
-    serp = SerpApiJobsClient(
-        api_key="serp_key",
-        http_client=httpx.Client(transport=httpx.MockTransport(serp_handler)),
-        backoff_base_seconds=0.0,
-    )
-    cfg = Settings(jobs_provider="adzuna", serpapi_api_key="serp_key", adzuna_app_id="a", adzuna_app_key="b")
-    tool = make_unified_search_jobs_tool(settings=cfg, adzuna_client=adzuna, serpapi_client=serp)
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = SerpApiJobsClient(api_key="serp_test", http_client=http_client, max_retries=2, backoff_base_seconds=0.0)
+    total, postings = client.search(query="Engineer", country="us")
+
+    assert attempts["n"] == 3
+    assert total == 1
+    assert postings[0].company == "Acme"
+
+
+def test_serpapi_tool_returns_structured_error_without_crashing() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": "Invalid API key."})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = SerpApiJobsClient(api_key="bad", http_client=http_client, max_retries=0, backoff_base_seconds=0.0)
+    tool = make_search_jobs_tool(client)
 
     msg = tool.invoke(
         {
-            "name": "search_adzuna_jobs",
+            "name": "search_google_jobs",
             "args": {"query": "Data Analyst", "location": "Bangalore", "country": "in"},
-            "id": "call_fb",
+            "id": "call_err",
             "type": "tool_call",
         }
     )
-    summary = json.loads(msg.content)
-    assert summary["ok"] is True
-    assert summary["provider"] == "serpapi_google_jobs"
-    assert len(msg.artifact) == 1
+    payload = json.loads(msg.content)
+    assert payload["ok"] is False
+    assert payload["status_code"] == 401
+    assert msg.artifact == []
 
 
 def test_serpapi_no_results_returns_empty_without_error() -> None:

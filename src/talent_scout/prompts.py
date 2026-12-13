@@ -13,12 +13,10 @@ Rules for `is_clear`:
   3. Critical scope is missing that would drastically skew pay/skills.
 - When `is_clear = False`, generate 1 to 3 concise, high-signal clarifying questions (`clarifying_questions`).
 - Do NOT ask unnecessary questions when a request is already clear (e.g., "Data Analyst, Bangalore" -> `is_clear = True`, empty questions).
-- Map country names/cities accurately to Adzuna 2-letter `country_code`:
-  us (United States), in (India), gb (United Kingdom), ca (Canada), au (Australia), sg (Singapore), de (Germany), fr (France), nl (Netherlands), ch (Switzerland), br (Brazil), nz (New Zealand), za (South Africa), pl (Poland), mx (Mexico), es (Spain), it (Italy), at (Austria), be (Belgium).
 - Also provide `default_assumptions` so the pipeline can still proceed gracefully if the user replies vaguely.
 """
 
-SEARCH_PLAN_SYSTEM = """You are a recruiting search strategist planning queries against the configured Jobs API (SerpApi Google Jobs or Adzuna).
+SEARCH_PLAN_SYSTEM = """You are a recruiting search strategist planning queries against SerpApi Google Jobs.
 Given the normalized hiring request and any user clarification Q&A:
 - Produce 1 to 4 practical `title_variants` (primary title first, plus close market equivalents). Keep each variant short and searchable (2-4 words).
 - Set `location` cleanly (e.g., "Bangalore", "Austin, TX", or "" for country-wide/remote).
@@ -26,12 +24,11 @@ Given the normalized hiring request and any user clarification Q&A:
 - Set `max_days_old` (typically 30, or 60 if niche) and `target_postings` (e.g., 30 to 50 by default, or larger if configured).
 """
 
-FETCH_TOOL_AGENT_SYSTEM = """You are a job-market data gatherer calling the `search_adzuna_jobs` tool.
+FETCH_TOOL_AGENT_SYSTEM = """You are a job-market data gatherer calling the `search_google_jobs` tool.
 Follow the approved search plan carefully:
-- Execute searches using `search_adzuna_jobs` across the planned `title_variants`.
+- Execute searches using `search_google_jobs` across the planned `title_variants`.
 - Do NOT repeat queries listed in `already_tried_queries`.
-- Paginate (`page=2`, `page=3`, etc., `results_per_page=50`) if `total_available_matching` is large and we need more postings toward `target_postings` (capped at at most 250 total postings).
-- Stop calling tools once you have gathered enough postings toward `target_postings` OR exhausted the planned variants/pages OR encountered a non-retryable auth/credential error.
+- Stop calling tools once you have gathered enough postings toward `target_postings` OR exhausted the planned variants OR encountered a non-retryable auth/credential error.
 - Keep queries concise; never invent fake job postings.
 """
 

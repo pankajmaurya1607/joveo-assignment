@@ -18,7 +18,7 @@ def test_deduplicate_postings_by_id_url_and_triple() -> None:
         title="Data Analyst",
         company="Acme",
         location="Bangalore",
-        redirect_url="https://adzuna.in/land/ad/1?se=foo",
+        redirect_url="https://jobs.example.com/ad/1?se=foo",
     )
     p1_dup_id = JobPosting(posting_id="1", title="Data Analyst", company="Acme", location="Bangalore")
     p1_dup_url = JobPosting(
@@ -26,21 +26,21 @@ def test_deduplicate_postings_by_id_url_and_triple() -> None:
         title="Data Analyst II",
         company="Other",
         location="Bangalore",
-        redirect_url="https://adzuna.in/land/ad/1?se=bar",
+        redirect_url="https://jobs.example.com/ad/1?se=bar",
     )
     p1_dup_triple = JobPosting(
         posting_id="3",
         title=" data analyst ",
         company="ACME",
         location="bangalore",
-        redirect_url="https://adzuna.in/land/ad/3",
+        redirect_url="https://jobs.example.com/ad/3",
     )
     p2 = JobPosting(
         posting_id="4",
         title="BI Analyst",
         company="Beta",
         location="Bangalore",
-        redirect_url="https://adzuna.in/land/ad/4",
+        redirect_url="https://jobs.example.com/ad/4",
     )
 
     deduped = deduplicate_postings([p1, p1_dup_id, p1_dup_url, p1_dup_triple, p2])
