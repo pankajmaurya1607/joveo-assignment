@@ -110,7 +110,7 @@ class Settings(BaseSettings):
         if explicit.strip():
             return explicit.strip()
         defaults = {
-            "gemini": "gemini-2.5-flash",
+            "gemini": "gemini-3.5-flash-lite",
             "openai": "gpt-4o-mini",
             "anthropic": "claude-3-5-haiku-latest",
         }
