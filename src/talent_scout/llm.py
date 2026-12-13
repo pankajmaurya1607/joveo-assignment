@@ -24,11 +24,13 @@ def _build_chat_model(provider: str, model_name: str, settings: Settings, temper
         api_key = settings.effective_gemini_key
         if not api_key:
             raise ValueError("GEMINI_API_KEY (or GOOGLE_API_KEY) is not set in environment/.env.")
-        return ChatGoogleGenerativeAI(
-            model=resolved_model,
-            google_api_key=api_key,
-            temperature=temperature,
-        )
+        kwargs: dict[str, Any] = {
+            "model": resolved_model,
+            "google_api_key": api_key,
+        }
+        if not resolved_model.startswith("gemini-3"):
+            kwargs["temperature"] = temperature
+        return ChatGoogleGenerativeAI(**kwargs)
 
     if provider == "openai":
         from langchain_openai import ChatOpenAI

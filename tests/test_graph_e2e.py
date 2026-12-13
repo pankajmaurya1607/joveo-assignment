@@ -244,7 +244,13 @@ def test_ambiguous_request_pauses_resumes_and_remembers_currency_in_store() -> N
 
 
 def test_broaden_retry_loop_caps_at_two_retries_and_continues() -> None:
-    settings = Settings(min_relevant_postings=15, max_search_retries=2, adzuna_app_id="x", adzuna_app_key="y")
+    settings = Settings(
+        _env_file=None,
+        min_relevant_postings=15,
+        max_search_retries=2,
+        adzuna_app_id="x",
+        adzuna_app_key="y",
+    )
     # Return only 2 postings per fetch call -> triggers retry 1 and retry 2 -> stops at 2 retries (total <= 6)
     graph = build_scout_graph(
         settings=settings,
