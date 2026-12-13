@@ -139,3 +139,42 @@ def test_unified_tool_falls_back_from_adzuna_429_to_serpapi() -> None:
     assert summary["ok"] is True
     assert summary["provider"] == "serpapi_google_jobs"
     assert len(msg.artifact) == 1
+
+
+def test_serpapi_no_results_returns_empty_without_error() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"error": "Google hasn't returned any results for this query."})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = SerpApiJobsClient(api_key="serp_test", http_client=http_client, backoff_base_seconds=0.0)
+    total, postings = client.search(query="Ultra Niche Role", location="Tiny Town", country="us")
+    assert total == 0
+    assert postings == []
+
+
+def test_serpapi_page2_no_results_keeps_page1_postings() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "next_page_token" in request.url.params:
+            return httpx.Response(200, json={"error": "Google hasn't returned any results for this query."})
+        return httpx.Response(
+            200,
+            json={
+                "jobs_results": [
+                    {
+                        "job_id": "p1_only",
+                        "title": "Data Analyst",
+                        "company_name": "Zomato",
+                        "location": "Bengaluru",
+                        "description": "SQL, Python",
+                    }
+                ],
+                "serpapi_pagination": {"next_page_token": "tok_empty_p2"},
+            },
+        )
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = SerpApiJobsClient(api_key="serp_test", http_client=http_client, backoff_base_seconds=0.0)
+    total, postings = client.search(query="Data Analyst", location="Bangalore", country="in", results_per_page=20)
+    assert total == 1
+    assert len(postings) == 1
+    assert postings[0].company == "Zomato"

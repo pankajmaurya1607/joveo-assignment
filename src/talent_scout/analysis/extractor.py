@@ -57,26 +57,35 @@ def _fallback_extract_posting(posting: JobPosting) -> PostingExtraction:
     )
 
 
-def _format_batch_prompt(parsed_request: ParsedRequest, postings: list[JobPosting]) -> str:
-    """Build compact prompt payload for one batch of postings."""
+def _format_batch_prompt(
+    parsed_request: ParsedRequest,
+    postings: list[JobPosting],
+) -> tuple[str, dict[str, JobPosting]]:
+    """Build compact prompt payload using short deterministic slot IDs (P1..PN) to prevent ID truncation."""
     lines = [
         f"Target role: {parsed_request.role}",
         f"Target location: {parsed_request.location or parsed_request.country_code}",
         f"Seniority: {parsed_request.seniority}",
         f"Work mode: {parsed_request.work_mode}",
         "",
-        f"Analyze these {len(postings)} postings:",
+        f"Analyze these {len(postings)} postings (return the exact short posting_id P1..P{len(postings)} for each):",
     ]
+    slot_map: dict[str, JobPosting] = {}
     for idx, p in enumerate(postings, start=1):
+        slot_id = f"P{idx}"
+        slot_map[slot_id] = p
         sal_info = "none"
         if p.salary_min or p.salary_max:
-            sal_info = f"{p.salary_min}-{p.salary_max} {p.salary_currency} (predicted={p.salary_is_predicted})"
-        desc_snippet = (p.description or "")[:900]
+            sal_info = (
+                f"{p.salary_min}-{p.salary_max} {p.salary_currency} "
+                f"period={p.salary_period} (predicted={p.salary_is_predicted})"
+            )
+        desc_snippet = (p.description or "")[:2500]
         lines.append(
-            f"[{idx}] posting_id={p.posting_id} | title={p.title} | company={p.company} | "
+            f"[{idx}] posting_id={slot_id} | title={p.title} | company={p.company} | "
             f"location={p.location} | api_salary={sal_info}\nDescription: {desc_snippet}\n"
         )
-    return "\n".join(lines)
+    return "\n".join(lines), slot_map
 
 
 def analyze_posting_batch(
@@ -100,7 +109,7 @@ def analyze_posting_batch(
     elif isinstance(runnable, BaseChatModel):
         runnable = runnable.with_structured_output(BatchExtractionResult)
 
-    prompt = _format_batch_prompt(parsed_request, postings)
+    prompt, slot_map = _format_batch_prompt(parsed_request, postings)
     messages = [
         SystemMessage(content=BATCH_EXTRACTION_SYSTEM),
         HumanMessage(content=prompt),
@@ -108,12 +117,17 @@ def analyze_posting_batch(
 
     try:
         result: BatchExtractionResult = runnable.invoke(messages)  # type: ignore[attr-defined]
-        by_id = {item.posting_id: item for item in result.extractions}
+        by_slot: dict[str, PostingExtraction] = {}
+        for item in result.extractions:
+            key = item.posting_id.strip()
+            if key in slot_map:
+                by_slot[key] = item.model_copy(update={"posting_id": slot_map[key].posting_id})
+
         ordered: list[PostingExtraction] = []
         missing_count = 0
-        for p in postings:
-            if p.posting_id in by_id:
-                ordered.append(by_id[p.posting_id])
+        for slot_id, p in slot_map.items():
+            if slot_id in by_slot:
+                ordered.append(by_slot[slot_id])
             else:
                 missing_count += 1
                 ordered.append(_fallback_extract_posting(p))

@@ -1,0 +1,24 @@
+{
+  "thread_id": "scout-130ccf97",
+  "raw_request": "Data Analyst, Bangalore",
+  "clarification_qa": [],
+  "search_plan": {
+    "title_variants": [
+      "Data Analyst",
+      "Business Analyst",
+      "Data Analytics Specialist"
+    ],
+    "location": "Bangalore",
+    "country_code": "in",
+    "max_days_old": 30,
+    "target_postings": 30,
+    "rationale": "Targeting Data Analyst roles and close equivalents like Business Analyst in Bangalore using Adzuna India country code."
+  },
+  "retry_count": 0,
+  "broaden_history": [],
+  "tool_call_log": [
+    "Data Analyst | where=Bangalore | country=in | days=30 | p=1",
+    "Business Analyst | where=Bangalore | country=in | days=30 | p=1"
+  ],
+  "errors": []
+}

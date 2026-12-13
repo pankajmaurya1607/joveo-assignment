@@ -1,0 +1,68 @@
+{
+  "role": "Software Engineer (Backend)",
+  "location": "Austin, TX",
+  "summary": "The talent market for Software Engineer (Backend) in Austin, TX features moderate demand with 11 relevant postings and a healthy pay disclosure rate of 63.6 percent across disclosed roles. Compensation is competitive, showing a median annual salary of 175000 USD with a P25-P75 range spanning from 156519 USD to 177500 USD. Python and cloud infrastructure skills dominate employer requirements.",
+  "insights": [
+    {
+      "category": "demand",
+      "finding": "Market volume is moderate with 11 relevant postings analyzed out of 35 total raw fetched postings, indicating targeted hiring activity.",
+      "confidence": "Medium",
+      "postings_count": 11
+    },
+    {
+      "category": "compensation",
+      "finding": "Salary transparency is solid with 7 disclosed salaries representing a 63.6 percent disclosure rate, showing a median salary of 175000 USD and a P75 of 177500 USD.",
+      "confidence": "Medium",
+      "postings_count": 7
+    },
+    {
+      "category": "skills",
+      "finding": "Python is the leading technical requirement, appearing in 5 postings representing 45.5 percent of the relevant market demand.",
+      "confidence": "Medium",
+      "postings_count": 5
+    },
+    {
+      "category": "skills",
+      "finding": "React appears in 3 postings at a 27.3 percent share, highlighting full-stack overlap in backend requirements.",
+      "confidence": "Medium",
+      "postings_count": 3
+    }
+  ],
+  "recommendations": {
+    "suggested_job_title": "Software Engineer (Backend)",
+    "salary_band": "156519 USD - 177500 USD annual (Median: 175000 USD)",
+    "top_skills_to_lead_with": [
+      "Python",
+      "React",
+      "PostgreSQL",
+      "MongoDB",
+      "AWS",
+      "Kafka"
+    ]
+  },
+  "hiring_outlook": {
+    "rating": "Competitive",
+    "reason": "Moderate relevant posting volume and robust salary transparency make talent attraction straightforward but competitive among top-tier tech employers."
+  },
+  "run_notes": {
+    "clarifying_questions_asked": [
+      {
+        "question": "What specific engineering discipline are you hiring for (e.g., Software, Mechanical, Civil)?",
+        "answer": "Software Engineer (Backend / Python & Cloud)"
+      },
+      {
+        "question": "Which city or metro area in Texas are you targeting, or should this be remote?",
+        "answer": "Austin, TX (hybrid or on-site)"
+      }
+    ],
+    "postings_fetched_raw": 35,
+    "postings_after_dedupe": 35,
+    "postings_analysed_relevant": 11,
+    "search_retries": 0,
+    "broadening_steps": [],
+    "assumptions": [
+      "Confidence thresholds: Volume/Skills High >=25 relevant postings, Medium 10-24, Low <10; Compensation High >=12 disclosed salaries & >=25% disclosure rate, Medium 5-11 (or >=12 with <25% disclosure), Low <5.",
+      "Intake notes: Focused on Python and Cloud technologies, with a hybrid work mode preference."
+    ]
+  }
+}

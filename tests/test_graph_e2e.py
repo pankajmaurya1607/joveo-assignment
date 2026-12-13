@@ -401,3 +401,38 @@ def test_vague_clarification_answer_resolves_gracefully_without_looping() -> Non
     assert resumed["market_brief"] is not None
     assert any("defaulted to Software Engineer" in a for a in resumed["market_brief"].run_notes.assumptions)
 
+
+def test_parallel_send_batches_emitting_warnings_do_not_conflict() -> None:
+    def partial_batch_llm(messages: Any) -> BatchExtractionResult:
+        # Omit one item per batch so EVERY parallel worker emits a warning into `errors`.
+        text = messages[-1].content
+        ids = [tok.split("=", 1)[1] for tok in text.split() if tok.startswith("posting_id=")]
+        return BatchExtractionResult(
+            extractions=[PostingExtraction(posting_id=pid, is_relevant=True, skills=["SQL"]) for pid in ids[:-1]]
+        )
+
+    settings = Settings(_env_file=None, min_relevant_postings=5, batch_size=5, adzuna_app_id="x", adzuna_app_key="y")
+    graph = build_scout_graph(
+        settings=settings,
+        adzuna_client=_make_mock_adzuna(count_per_call=12),
+        clarity_llm=_FakeRunnable(
+            lambda _: ClarityAssessment(
+                parsed_request=ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in"),
+                is_clear=True,
+            )
+        ),
+        plan_llm=_FakeRunnable(
+            lambda _: SearchPlan(title_variants=["Data Analyst"], location="Bangalore", country_code="in")
+        ),
+        fetch_llm=_FakeToolChatModel(),  # type: ignore[arg-type]
+        batch_llm=_FakeRunnable(partial_batch_llm),
+        brief_llm=_FakeRunnable(_fake_brief_llm),
+    )
+
+    result = graph.invoke(
+        {"raw_request": "Data Analyst, Bangalore"},
+        config={"configurable": {"thread_id": "t-par-err"}},
+    )
+    assert result["market_metrics"].relevant_postings == 12
+    assert len(result["errors"]) == 3  # 12 postings / batch_size 5 -> 3 parallel batches each warning once
+

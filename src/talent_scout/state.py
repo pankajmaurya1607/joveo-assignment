@@ -52,7 +52,7 @@ class ScoutState(TypedDict, total=False):
     market_brief: MarketBrief | None
     brief_json: str
     brief_markdown: str
-    errors: list[str]
+    errors: Annotated[list[str], operator.add]
 
 
 class BatchWorkerInput(TypedDict):

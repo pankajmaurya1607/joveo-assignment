@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from statistics import median
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from talent_scout.config import Settings, get_settings
 from talent_scout.schemas import (
@@ -134,10 +135,22 @@ def canonicalize_skill(raw_skill: str) -> str:
     return cleaned
 
 
+_IDENTITY_QUERY_PARAMS = frozenset({"htidocid", "jk", "vjk", "jobid", "id", "gh_jid"})
+
+
 def _norm_url(url: str) -> str:
     if not url:
         return ""
-    return url.split("?", maxsplit=1)[0].rstrip("/").lower()
+    parts = urlsplit(url.strip())
+    path = parts.path.rstrip("/").lower()
+    kept_params = [
+        (k.lower(), v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=False)
+        if k.lower() in _IDENTITY_QUERY_PARAMS
+    ]
+    kept_params.sort()
+    query = urlencode(kept_params)
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
 
 
 def deduplicate_postings(postings: Iterable[JobPosting]) -> list[JobPosting]:
@@ -205,16 +218,20 @@ def _annualize_amount(
     period: str,
     currency: str,
 ) -> tuple[float, str | None]:
-    """Normalize hourly/monthly/unknown pay rates to annual salary."""
+    """Normalize hourly/monthly/unknown pay rates to annual salary with sanity guards."""
     cur = currency.upper()
     if period == "hourly":
+        if cur in _HOURLY_THRESHOLD_CURRENCIES and amount >= 500.0:
+            return amount, f"Treated >=500 {cur} figure tagged 'hourly' as annual (implausible hourly rate)."
+        if cur == "INR" and amount >= 15000.0:
+            return amount, "Treated >=15,000 INR figure tagged 'hourly' as annual/monthly rather than hourly."
         return amount * 2080.0, "Normalized hourly pay to annual assuming 2,080 hours/year (40h × 52w)."
     if period == "monthly":
+        if cur in _HOURLY_THRESHOLD_CURRENCIES and amount >= 35000.0:
+            return amount, f"Treated >=35,000 {cur} figure tagged 'monthly' as annual."
         return amount * 12.0, "Normalized monthly pay to annual assuming 12 months/year."
-    if period == "annual":
-        return amount, None
 
-    # Defensive heuristic for 'unknown' period when source gave an unambiguous rate magnitude.
+    # Defensive heuristics when period is unknown OR obviously mislabeled (e.g. INR stipend/monthly < 150k).
     if cur in _HOURLY_THRESHOLD_CURRENCIES and 8.0 <= amount < 250.0:
         return amount * 2080.0, f"Inferred hourly rate (<250 {cur}) and annualized via ×2,080 hours."
     if cur == "INR" and 5000.0 <= amount < 150000.0:
@@ -339,8 +356,9 @@ def compute_market_metrics(
         if has_api_salary and not posting.salary_is_predicted:
             raw_min = posting.salary_min
             raw_max = posting.salary_max
-            src_period = ext.parsed_salary_period if ext.parsed_salary_period != "unknown" else posting.salary_period
-            src_currency = ext.parsed_salary_currency or posting.salary_currency or COUNTRY_DEFAULT_CURRENCY.get(
+            # Preserve explicit structured API pay periods (e.g. SerpApi "a month" / "an hour") over LLM guesses.
+            src_period = posting.salary_period if posting.salary_period != "unknown" else ext.parsed_salary_period
+            src_currency = posting.salary_currency or ext.parsed_salary_currency or COUNTRY_DEFAULT_CURRENCY.get(
                 posting.country_code, target_currency
             )
         elif ext.parsed_salary_min is not None or ext.parsed_salary_max is not None:

@@ -18,12 +18,12 @@ Rules for `is_clear`:
 - Also provide `default_assumptions` so the pipeline can still proceed gracefully if the user replies vaguely.
 """
 
-SEARCH_PLAN_SYSTEM = """You are a recruiting search strategist planning queries against the Adzuna Jobs API.
+SEARCH_PLAN_SYSTEM = """You are a recruiting search strategist planning queries against the configured Jobs API (SerpApi Google Jobs or Adzuna).
 Given the normalized hiring request and any user clarification Q&A:
-- Produce 1 to 4 practical `title_variants` (primary title first, plus close market equivalents). Keep each variant short and searchable (2-4 words) — Adzuna `what` uses AND-matching across terms, so avoid overly long strings.
-- Set `location` cleanly for Adzuna's `where` parameter (e.g., "Bangalore", "Austin, TX", or "" for country-wide/remote). Note: for Bangalore, "Bangalore" or "Bengaluru" works best; for US cities, "Austin" or "Austin, TX" works best.
+- Produce 1 to 4 practical `title_variants` (primary title first, plus close market equivalents). Keep each variant short and searchable (2-4 words).
+- Set `location` cleanly (e.g., "Bangalore", "Austin, TX", or "" for country-wide/remote).
 - Set `country_code` accurately.
-- Set `max_days_old` (typically 30, or 60 if niche) and `target_postings` (e.g., 50 to 150 depending on market breadth).
+- Set `max_days_old` (typically 30, or 60 if niche) and `target_postings` (e.g., 30 to 50 by default, or larger if configured).
 """
 
 FETCH_TOOL_AGENT_SYSTEM = """You are a job-market data gatherer calling the `search_adzuna_jobs` tool.
@@ -39,7 +39,11 @@ BATCH_EXTRACTION_SYSTEM = """You are a high-precision job posting analyst.
 You will receive a target hiring request and a batch of raw job postings (each with `posting_id`, `title`, `company`, `location`, `salary_min`, `salary_max`, `salary_is_predicted`, `description`).
 
 For EVERY posting in the batch, return one `PostingExtraction` with the EXACT `posting_id`:
-1. `is_relevant`: True if the job meaningfully fits the requested role/discipline (allow reasonable title synonyms, e.g. "BI Analyst" for "Data Analyst", unless clearly wrong field/extreme seniority mismatch such as "Civil Engineer" when seeking "Software Engineer").
+1. `is_relevant`: True if the job meaningfully fits the requested role/discipline/geography (allow reasonable title synonyms, e.g. "BI Analyst" for "Data Analyst").
+   - Set `is_relevant = False` if:
+     * Clearly wrong field or discipline (e.g., "Civil Engineer" when seeking "Software Engineer").
+     * Explicit internship / stipend / apprentice posting when the target seniority is NOT intern/internship.
+     * Mis-geo'd posting whose description/pay clearly restricts work authorization or compensation solely to a different country than requested.
 2. `skills`: Extract distinct canonical hard/domain skills explicitly mentioned in the title or description.
    - Normalize variants to canonical names: "Postgres" -> "PostgreSQL", "JS" -> "JavaScript", "TS" -> "TypeScript", "K8s" -> "Kubernetes", "PowerBI" -> "Power BI", "ReactJS"/"React.js" -> "React", "NodeJS"/"Node.js" -> "Node.js", "AWS"/"Amazon Web Services" -> "AWS", "GCP"/"Google Cloud" -> "GCP", "MS Excel" -> "Excel".
    - List each skill AT MOST ONCE per posting.

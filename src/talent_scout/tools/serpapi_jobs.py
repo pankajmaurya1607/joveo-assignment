@@ -186,12 +186,15 @@ class SerpApiJobsClient:
         redirect_url = str(raw.get("share_link") or apply_link or "")
 
         raw_id = str(raw.get("job_id") or "").strip()
-        if not raw_id:
+        if raw_id:
+            # SerpApi job_ids are long base64 strings; hash deterministically to a compact stable ID.
+            posting_id = f"serp_{hashlib.sha1(raw_id.encode()).hexdigest()[:16]}"
+        else:
             digest = hashlib.sha1(f"{title}|{company}|{location}|{redirect_url}".encode()).hexdigest()[:16]
-            raw_id = f"serp_{digest}"
+            posting_id = f"serp_{digest}"
 
         return JobPosting(
-            posting_id=raw_id,
+            posting_id=posting_id,
             title=title,
             company=company,
             location=location,
@@ -285,24 +288,25 @@ class SerpApiJobsClient:
         if loc_clean:
             base_params["location"] = loc_clean
 
-        # Map max_days_old to Google Jobs date_posted chip when supported.
-        if max_days_old <= 3:
-            base_params["chips"] = "date_posted:3days"
-        elif max_days_old <= 7:
-            base_params["chips"] = "date_posted:week"
-        elif max_days_old <= 35:
-            base_params["chips"] = "date_posted:month"
-
         try:
             first_data = self._fetch_one_request(base_params)
         except SerpApiError as exc:
+            err_lower = str(exc).lower()
+            # Google Jobs returns this message as a 200 JSON error when 0 postings match.
+            if "hasn't returned any results" in err_lower or "no results" in err_lower:
+                return 0, []
             # If SerpApi rejects an unrecognized location string, retry cleanly with location embedded in q.
-            if exc.status_code == 400 and loc_clean and "location" in str(exc).lower():
+            if exc.status_code == 400 and loc_clean and "location" in err_lower:
                 fallback_params = {
                     k: v for k, v in base_params.items() if k != "location"
                 }
                 fallback_params["q"] = f"{query.strip()} in {loc_clean}"
-                first_data = self._fetch_one_request(fallback_params)
+                try:
+                    first_data = self._fetch_one_request(fallback_params)
+                except SerpApiError as fb_exc:
+                    if "hasn't returned any results" in str(fb_exc).lower():
+                        return 0, []
+                    raise
                 base_params = fallback_params
             else:
                 raise
@@ -316,7 +320,13 @@ class SerpApiJobsClient:
         while next_token and current_page < pages_wanted and len(all_raw) < results_per_page:
             current_page += 1
             page_params = {**base_params, "next_page_token": next_token}
-            page_data = self._fetch_one_request(page_params)
+            try:
+                page_data = self._fetch_one_request(page_params)
+            except SerpApiError as exc:
+                if "hasn't returned any results" in str(exc).lower() or "no results" in str(exc).lower():
+                    break
+                logger.warning("SerpApi pagination page %d stopped cleanly: %s", current_page, exc)
+                break
             batch = page_data.get("jobs_results") or []
             if not batch:
                 break

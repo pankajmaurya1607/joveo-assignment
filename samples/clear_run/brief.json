@@ -1,0 +1,65 @@
+{
+  "role": "Data Analyst",
+  "location": "Bangalore",
+  "summary": "The Data Analyst talent market in Bangalore shows robust demand with 34 relevant postings, though pay transparency remains extremely low at just 5.9%. Top employers such as TE Connectivity and Thermo Fisher Scientific are actively hiring, while core requirements heavily prioritize Business Analysis and SQL.",
+  "insights": [
+    {
+      "category": "demand",
+      "finding": "Strong overall market volume with 34 relevant postings analyzed out of 49 total fetched postings.",
+      "confidence": "High",
+      "postings_count": 34
+    },
+    {
+      "category": "compensation",
+      "finding": "Only 2 employer-disclosed salaries were present out of 34 relevant postings (a 5.9% disclosure rate), yielding a low-confidence observed salary range between 1300000.0 and 2400000.0 INR.",
+      "confidence": "Low",
+      "postings_count": 2
+    },
+    {
+      "category": "skills",
+      "finding": "Business Analysis is the leading required skill, appearing in 21 out of 34 relevant postings (61.8% share).",
+      "confidence": "High",
+      "postings_count": 21
+    },
+    {
+      "category": "skills",
+      "finding": "SQL is the second most critical technical skill, demanded across 11 out of 34 relevant postings (32.4% share).",
+      "confidence": "High",
+      "postings_count": 11
+    },
+    {
+      "category": "market_dynamics",
+      "finding": "Recruitment activity is fresh, with 13 postings published within the last 7 days.",
+      "confidence": "High",
+      "postings_count": 13
+    }
+  ],
+  "recommendations": {
+    "suggested_job_title": "Data Analyst",
+    "salary_band": "1575000.0 to 2125000.0 INR annual (P25-P75 based on limited disclosure of 2 salaries, with median at 1850000.0 INR)",
+    "top_skills_to_lead_with": [
+      "Business Analysis",
+      "SQL",
+      "Excel",
+      "Python",
+      "AWS",
+      "Tableau",
+      "Power BI"
+    ]
+  },
+  "hiring_outlook": {
+    "rating": "Competitive",
+    "reason": "Active recruitment from multiple prominent employers combined with low pay transparency makes candidate attraction competitive."
+  },
+  "run_notes": {
+    "clarifying_questions_asked": [],
+    "postings_fetched_raw": 49,
+    "postings_after_dedupe": 49,
+    "postings_analysed_relevant": 34,
+    "search_retries": 0,
+    "broadening_steps": [],
+    "assumptions": [
+      "Confidence thresholds: Volume/Skills High >=25 relevant postings, Medium 10-24, Low <10; Compensation High >=12 disclosed salaries & >=25% disclosure rate, Medium 5-11 (or >=12 with <25% disclosure), Low <5."
+    ]
+  }
+}

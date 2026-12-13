@@ -56,7 +56,7 @@ class Settings(BaseSettings):
         default="us",
         description="Default 2-letter country code when location leaves country implicit.",
     )
-    adzuna_timeout_seconds: float = Field(default=15.0, description="HTTP timeout per jobs API request.")
+    adzuna_timeout_seconds: float = Field(default=30.0, description="HTTP timeout per jobs API request.")
 
     @property
     def active_jobs_provider(self) -> Literal["serpapi", "adzuna"]:

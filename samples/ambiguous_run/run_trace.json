@@ -1,0 +1,50 @@
+{
+  "thread_id": "sample-ambig-18818a",
+  "raw_request": "Engineer, Texas",
+  "interrupt_payload": {
+    "type": "clarification",
+    "message": "Your hiring request needs quick clarification before searching live postings.",
+    "ambiguity_reasons": [
+      "The role 'Engineer' is too broad and lacks a specific discipline (e.g., Software, Civil, Mechanical).",
+      "The location 'Texas' is a large state with multiple distinct hiring markets, lacking a specific city or metro area."
+    ],
+    "questions": [
+      "What specific engineering discipline are you hiring for (e.g., Software, Mechanical, Civil)?",
+      "Which city or metro area in Texas are you targeting, or should this be remote?"
+    ],
+    "default_assumptions": [
+      "Assume Software Engineer if no discipline is clarified.",
+      "Assume Austin, TX as the primary metro area if no specific city is provided."
+    ]
+  },
+  "clarification_qa": [
+    {
+      "question": "What specific engineering discipline are you hiring for (e.g., Software, Mechanical, Civil)?",
+      "answer": "Software Engineer (Backend / Python & Cloud)"
+    },
+    {
+      "question": "Which city or metro area in Texas are you targeting, or should this be remote?",
+      "answer": "Austin, TX (hybrid or on-site)"
+    }
+  ],
+  "search_plan": {
+    "title_variants": [
+      "Python Backend Engineer",
+      "Backend Software Engineer",
+      "Cloud Software Developer",
+      "Python Developer"
+    ],
+    "location": "Austin, TX",
+    "country_code": "us",
+    "max_days_old": 30,
+    "target_postings": 30,
+    "rationale": "Targeting Python and Cloud backend roles in Austin, TX with common market synonyms to ensure a strong yield of hybrid and on-site postings."
+  },
+  "retry_count": 0,
+  "broaden_history": [],
+  "tool_call_log": [
+    "Python Backend Engineer | where=Austin, TX | country=us | days=30 | p=1",
+    "Backend Software Engineer | where=Austin, TX | country=us | days=30 | p=1"
+  ],
+  "errors": []
+}

@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
@@ -124,6 +125,25 @@ def _normalize_resume_answers(resume_payload: Any, questions: list[str]) -> list
     return [ClarificationTurn(question=q, answer=single if i == 0 else "(see combined answer above)") for i, q in enumerate(questions)]
 
 
+_ALLOWED_CHECKPOINT_MODULES: list[tuple[str, str]] = [
+    ("talent_scout.schemas", "ParsedRequest"),
+    ("talent_scout.schemas", "ClarityAssessment"),
+    ("talent_scout.schemas", "ClarificationTurn"),
+    ("talent_scout.schemas", "SearchPlan"),
+    ("talent_scout.schemas", "JobPosting"),
+    ("talent_scout.schemas", "PostingExtraction"),
+    ("talent_scout.schemas", "EmployerCount"),
+    ("talent_scout.schemas", "SkillCount"),
+    ("talent_scout.schemas", "RecencyBreakdown"),
+    ("talent_scout.schemas", "MarketMetrics"),
+    ("talent_scout.schemas", "MarketInsight"),
+    ("talent_scout.schemas", "MarketRecommendations"),
+    ("talent_scout.schemas", "HiringOutlook"),
+    ("talent_scout.schemas", "RunNotes"),
+    ("talent_scout.schemas", "MarketBrief"),
+]
+
+
 def build_scout_graph(
     *,
     settings: Settings | None = None,
@@ -141,7 +161,11 @@ def build_scout_graph(
 ):
     """Compile the Talent Market Scout StateGraph with optional dependency injection for testing."""
     cfg = settings or get_settings()
-    active_checkpointer = checkpointer if checkpointer is not None else MemorySaver()
+    active_checkpointer = (
+        checkpointer
+        if checkpointer is not None
+        else MemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=_ALLOWED_CHECKPOINT_MODULES))
+    )
     active_store = store if store is not None else InMemoryStore()
     active_tool = search_tool or make_unified_search_jobs_tool(
         settings=cfg,
@@ -172,7 +196,7 @@ def build_scout_graph(
         user_id = state.get("user_id") or (config.get("configurable", {}).get("user_id") or "default_user")
         prefs = _read_user_prefs(store, user_id)
         raw_request = (state.get("raw_request") or "").strip()
-        errors = list(state.get("errors") or [])
+        new_errors: list[str] = []
 
         prompt_lines = [f"Hiring request: {raw_request or '(empty)'}"]
         if prefs:
@@ -187,7 +211,7 @@ def build_scout_graph(
             )
         except Exception as exc:
             logger.warning("Intake clarity assessment failed; using safe fallback: %s", exc)
-            errors.append(f"Intake LLM fallback triggered: {exc}")
+            new_errors.append(f"Intake LLM fallback triggered: {exc}")
             assessment = ClarityAssessment(
                 parsed_request=ParsedRequest(
                     role=raw_request or "Software Engineer",
@@ -221,7 +245,7 @@ def build_scout_graph(
             "raw_postings": [],
             "deduped_postings": [],
             "tool_call_log": [],
-            "errors": errors,
+            "errors": new_errors,
         }
 
     # ------------------------------------------------------------------
@@ -254,7 +278,7 @@ def build_scout_graph(
 
         qa_turns = _normalize_resume_answers(resume_value, questions)
         qa_text = "\n".join(f"- Q: {t.question}\n  A: {t.answer}" for t in qa_turns)
-        errors = list(state.get("errors") or [])
+        new_errors: list[str] = []
 
         refine_prompt = (
             f"Original hiring request: {state.get('raw_request', '')}\n"
@@ -280,7 +304,7 @@ def build_scout_graph(
             )
         except Exception as exc:
             logger.warning("Clarification parse LLM failed; applying simple merge: %s", exc)
-            errors.append(f"Clarification refinement fallback triggered: {exc}")
+            new_errors.append(f"Clarification refinement fallback triggered: {exc}")
             combined_answers = " | ".join(t.answer for t in qa_turns if t.answer != "(no answer provided)")
             updated_parsed = parsed_before.model_copy(
                 update={
@@ -297,7 +321,7 @@ def build_scout_graph(
             "parsed_request": updated_parsed,
             "clarification_qa": qa_turns,
             "user_preferences": prefs,
-            "errors": errors,
+            "errors": new_errors,
         }
 
     # ------------------------------------------------------------------
@@ -310,7 +334,7 @@ def build_scout_graph(
         )
         qa_turns = state.get("clarification_qa") or []
         qa_summary = "\n".join(f"Q: {t.question} -> A: {t.answer}" for t in qa_turns) or "None"
-        errors = list(state.get("errors") or [])
+        new_errors: list[str] = []
 
         try:
             plan: SearchPlan = _get_plan_runnable().invoke(
@@ -327,7 +351,7 @@ def build_scout_graph(
             )
         except Exception as exc:
             logger.warning("Search plan LLM failed; using deterministic search plan: %s", exc)
-            errors.append(f"Search plan fallback triggered: {exc}")
+            new_errors.append(f"Search plan fallback triggered: {exc}")
             plan = SearchPlan(
                 title_variants=[parsed.role],
                 location="" if parsed.work_mode == "remote" else parsed.location,
@@ -343,7 +367,7 @@ def build_scout_graph(
                 "target_postings": min(plan.target_postings, cfg.max_postings_cap),
             }
         )
-        return {"search_plan": plan, "plan_approved": False, "errors": errors}
+        return {"search_plan": plan, "plan_approved": False, "errors": new_errors}
 
     # ------------------------------------------------------------------
     # Optional Second HITL Pause: Approve or Edit Search Plan
@@ -399,7 +423,7 @@ def build_scout_graph(
         )
         existing_raw = list(state.get("raw_postings") or [])
         tool_log = list(state.get("tool_call_log") or [])
-        errors = list(state.get("errors") or [])
+        new_errors: list[str] = []
 
         model_with_tools = _get_fetch_model()
         messages: list[Any] = [
@@ -422,13 +446,14 @@ def build_scout_graph(
                 ai_msg = model_with_tools.invoke(messages)
             except Exception as exc:
                 logger.warning("Fetch tool-calling LLM failed on turn %d: %s", turn, exc)
-                errors.append(f"Tool-calling model error: {exc}")
+                new_errors.append(f"Tool-calling model error: {exc}")
                 break
 
             messages.append(ai_msg)
             tool_calls = getattr(ai_msg, "tool_calls", None) or []
 
             # Safety fallback if model emitted zero tool calls before fetching anything for current plan.
+            ran_synthetic_fallback = False
             if not tool_calls and turn == 0 and not newly_fetched:
                 fallback_args = {
                     "query": plan.title_variants[0],
@@ -442,11 +467,12 @@ def build_scout_graph(
                     {"name": active_tool.name, "args": fallback_args, "id": "fallback_call_1", "type": "tool_call"}
                 ]
                 tool_log.append(f"Model omitted tool call; ran fallback search: {fallback_args}")
+                ran_synthetic_fallback = True
 
             if not tool_calls:
                 break
 
-            stop_fetching = False
+            stop_fetching = ran_synthetic_fallback
             for tc in tool_calls:
                 args = tc.get("args") or {}
                 call_sig = (
@@ -466,7 +492,7 @@ def build_scout_graph(
                     summary_json = json.loads(str(tool_msg.content))
                     if not summary_json.get("ok", True):
                         err_text = summary_json.get("error", "Unknown jobs API error")
-                        errors.append(f"Jobs API error ({call_sig}): {err_text}")
+                        new_errors.append(f"Jobs API error ({call_sig}): {err_text}")
                         if not summary_json.get("retryable", False) and summary_json.get("status_code") in (401, 403):
                             stop_fetching = True
                 except ValueError:
@@ -486,7 +512,7 @@ def build_scout_graph(
             "raw_postings": all_raw,
             "deduped_postings": deduped,
             "tool_call_log": tool_log,
-            "errors": errors,
+            "errors": new_errors,
         }
 
     # ------------------------------------------------------------------
@@ -638,7 +664,8 @@ def build_scout_graph(
         qa_turns = list(state.get("clarification_qa") or [])
         broaden_history = list(state.get("broaden_history") or [])
         retries = int(state.get("retry_count") or 0)
-        errors = list(state.get("errors") or [])
+        prior_errors = list(dict.fromkeys(state.get("errors") or []))
+        new_errors: list[str] = []
 
         assumptions: list[str] = [metrics.confidence_thresholds_note, *metrics.fx_assumptions]
         if parsed.notes:
@@ -647,8 +674,8 @@ def build_scout_graph(
             assumptions.append(
                 f"Low-volume market: found {metrics.relevant_postings} relevant postings even after {retries} broadening retries."
             )
-        if errors:
-            assumptions.extend(errors[:5])
+        if prior_errors:
+            assumptions.extend(prior_errors[:5])
 
         run_notes_obj = RunNotes(
             clarifying_questions_asked=qa_turns,
@@ -690,7 +717,7 @@ def build_scout_graph(
             )
         except Exception as exc:
             logger.warning("Brief writer LLM failed; generating deterministic fallback brief: %s", exc)
-            errors.append(f"Brief writer fallback triggered: {exc}")
+            new_errors.append(f"Brief writer fallback triggered: {exc}")
             brief = _deterministic_fallback_brief(parsed.role, location_display, metrics, run_notes_obj)
 
         user_id = state.get("user_id") or "default_user"
@@ -704,7 +731,7 @@ def build_scout_graph(
             "market_brief": brief,
             "brief_json": brief_to_json(brief),
             "brief_markdown": brief_to_markdown(brief, metrics),
-            "errors": errors,
+            "errors": new_errors,
         }
 
     # ------------------------------------------------------------------
