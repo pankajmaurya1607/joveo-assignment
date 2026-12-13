@@ -40,7 +40,9 @@ from talent_scout.schemas import (
     SearchPlan,
 )
 from talent_scout.state import BatchWorkerInput, ScoutState
-from talent_scout.tools.adzuna import AdzunaClient, make_search_jobs_tool
+from talent_scout.tools.adzuna import AdzunaClient
+from talent_scout.tools.job_search import make_unified_search_jobs_tool
+from talent_scout.tools.serpapi_jobs import SerpApiJobsClient
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +130,7 @@ def build_scout_graph(
     checkpointer: BaseCheckpointSaver | None = None,
     store: BaseStore | None = None,
     adzuna_client: AdzunaClient | None = None,
+    serpapi_client: SerpApiJobsClient | None = None,
     search_tool: BaseTool | None = None,
     clarity_llm: Any = None,
     clarify_parse_llm: Any = None,
@@ -140,7 +143,11 @@ def build_scout_graph(
     cfg = settings or get_settings()
     active_checkpointer = checkpointer if checkpointer is not None else MemorySaver()
     active_store = store if store is not None else InMemoryStore()
-    active_tool = search_tool or make_search_jobs_tool(adzuna_client or AdzunaClient(settings=cfg))
+    active_tool = search_tool or make_unified_search_jobs_tool(
+        settings=cfg,
+        adzuna_client=adzuna_client,
+        serpapi_client=serpapi_client,
+    )
 
     def _get_clarity_runnable():
         return clarity_llm or build_structured_runnable(ClarityAssessment, settings=cfg, temperature=0.0)

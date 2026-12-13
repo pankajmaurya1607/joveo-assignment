@@ -399,10 +399,13 @@ def create_app(graph_instance: Any = None, store_instance: InMemoryStore | None 
     @api.get("/api/health")
     def health() -> dict[str, Any]:
         cfg = get_settings()
+        provider = cfg.active_jobs_provider
+        jobs_ok = bool(cfg.serpapi_api_key) if provider == "serpapi" else bool(cfg.adzuna_app_id and cfg.adzuna_app_key)
         return {
             "status": "ok",
             "llm_provider": cfg.llm_provider,
-            "adzuna_configured": bool(cfg.adzuna_app_id and cfg.adzuna_app_key),
+            "jobs_provider": provider,
+            "jobs_api_configured": jobs_ok,
             "mermaid": scout_graph.get_graph().draw_mermaid(),
         }
 
